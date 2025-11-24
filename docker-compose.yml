@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: resione_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-resione_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-resione_password}
+      POSTGRES_DB: ${POSTGRES_DB:-resione_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-resione_user}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - resione_network
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: resione_backend
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-resione_user}:${POSTGRES_PASSWORD:-resione_password}@db:5432/${POSTGRES_DB:-resione_db}
+      SECRET_KEY: ${SECRET_KEY:-your-secret-key-change-in-production}
+      ALGORITHM: ${ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./app:/app/app
+      - ./alembic:/app/alembic
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "
+        echo 'Waiting for database...' &&
+        until pg_isready -h db -U ${POSTGRES_USER:-resione_user}; do
+          echo 'Waiting for PostgreSQL...'
+          sleep 2
+        done &&
+        echo 'Running migrations...' &&
+        alembic upgrade head &&
+        echo 'Starting server...' &&
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      "
+    networks:
+      - resione_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+
+networks:
+  resione_network:
+    driver: bridge
+
